@@ -38,6 +38,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   PlusCircle,
   Plus,
@@ -64,6 +65,8 @@ import { customerOrderService } from "@/services/customer-order.service";
 import { inventoryService } from "@/services/inventory.service";
 import type { CustomerOrder, CustomerOrderItem } from "@/types/customer-order";
 import type { DressCategory, Design } from "@/types/inventory";
+
+const DEFAULT_DELIVERY_COST = 450;
 
 export default function CustomerOrdersPage() {
   return (
@@ -119,6 +122,11 @@ function CustomerOrdersContent() {
   const [selectedSize, setSelectedSize] = useState("");
   const [quantity, setQuantity] = useState(1);
   const [orderItems, setOrderItems] = useState<CustomerOrderItem[]>([]);
+  const [includeDeliveryCost, setIncludeDeliveryCost] = useState(false);
+  const [deliveryCostInput, setDeliveryCostInput] = useState(
+    String(DEFAULT_DELIVERY_COST),
+  );
+  const [isAlreadyPaid, setIsAlreadyPaid] = useState(false);
 
   // Active form selections computed synchronously during render
   const formDesigns = selectedCatId
@@ -151,6 +159,16 @@ function CustomerOrdersContent() {
     ? currentFormSizeObj.quantity
     : null;
   const unitPrice = currentFormSizeObj ? currentFormSizeObj.unitPrice : 0;
+
+  const itemsSubtotal = orderItems.reduce(
+    (acc, item) => acc + item.quantity * item.price,
+    0,
+  );
+  const parsedDeliveryCost = Math.max(0, parseFloat(deliveryCostInput) || 0);
+  const appliedDeliveryCost = includeDeliveryCost ? parsedDeliveryCost : 0;
+  const finalOrderTotal = isAlreadyPaid
+    ? 0
+    : itemsSubtotal + appliedDeliveryCost;
 
   // Printing state
   const [printingOrder, setPrintingOrder] = useState<CustomerOrder | null>(
@@ -392,6 +410,9 @@ function CustomerOrdersContent() {
     setSelectedSize("");
     setQuantity(1);
     setOrderItems([]);
+    setIncludeDeliveryCost(false);
+    setDeliveryCostInput(String(DEFAULT_DELIVERY_COST));
+    setIsAlreadyPaid(false);
   };
 
   const handleOpenCreateModal = () => {
@@ -521,6 +542,8 @@ function CustomerOrdersContent() {
         phone1: phone1.trim(),
         phone2: phone2.trim() || undefined,
         items: orderItems,
+        deliveryCost: appliedDeliveryCost,
+        isAlreadyPaid,
       });
 
       toast({
@@ -710,14 +733,25 @@ function CustomerOrdersContent() {
 
   return (
     <div className="space-y-8">
-      {/* Printable Area - Hidden on Screen via CSS */}
+      {/* Printable Parcel Label - Hidden on Screen via CSS */}
       {printingOrder && (
         <div
           id="printable-area"
-          className="hidden print:block p-6 bg-white text-black font-sans w-[100mm] min-h-[100mm] border border-black rounded-md relative"
+          className="hidden print:block bg-white text-black font-sans"
         >
           <style>{`
+            @page {
+              size: auto;
+              margin: 0mm;
+            }
             @media print {
+              html, body {
+                margin: 0 !important;
+                padding: 0 !important;
+                height: 100vh !important;
+                overflow: hidden !important;
+                background: #ffffff !important;
+              }
               body * {
                 visibility: hidden;
               }
@@ -725,92 +759,132 @@ function CustomerOrdersContent() {
                 visibility: visible;
               }
               #printable-area {
-                position: absolute;
+                position: fixed;
                 left: 0;
                 top: 0;
                 width: 100%;
-                border: none;
+                padding: 6mm;
+                background: #ffffff;
+                box-sizing: border-box;
               }
             }
           `}</style>
 
-          <div className="border-b-2 border-black pb-2 mb-4 text-center">
-            <h1 className="text-xl font-black uppercase tracking-wider">
-              CEYRAA COURIER LABEL
-            </h1>
-            <p className="text-[10px] text-gray-600 font-mono">
-              Order ID: {printingOrder.id}
-            </p>
-          </div>
-
-          <div className="space-y-3">
-            <div>
-              <p className="text-[9px] uppercase tracking-wide font-bold text-gray-500">
-                Deliver To:
-              </p>
-              <h2 className="text-lg font-black leading-tight mt-0.5">
-                {printingOrder.customerName}
-              </h2>
-            </div>
-
-            <div>
-              <p className="text-[9px] uppercase tracking-wide font-bold text-gray-500">
-                Shipping Address:
-              </p>
-              <p className="text-sm font-semibold leading-relaxed mt-0.5 break-words whitespace-pre-wrap">
-                {printingOrder.address}
+          <div className="w-full border-2 border-black bg-white text-black">
+            {/* Top Header: Brand Name */}
+            <div className="border-b-2 border-black px-4 py-2.5 text-center">
+              <h1 className="text-2xl font-black uppercase tracking-[0.25em] leading-tight">
+                C E Y R A A
+              </h1>
+              <p className="text-xs font-semibold tracking-[0.2em] text-gray-800 mt-0.5">
+                Clothing
               </p>
             </div>
 
-            <div className="grid grid-cols-2 gap-2 border-t border-b border-dashed border-black py-2">
-              <div>
-                <p className="text-[9px] uppercase tracking-wide font-bold text-gray-500">
-                  Phone 1:
+            {/* Two-Part Address Section: Left = From, Right = Deliver To */}
+            <div className="grid grid-cols-12 border-b border-black">
+              {/* Left Side: Sender (From) Details */}
+              <div className="col-span-5 p-4 border-r border-black space-y-2">
+                <p className="text-[9px] uppercase tracking-wider font-bold text-gray-600">
+                  From
                 </p>
-                <p className="text-base font-black tracking-wide mt-0.5">
-                  {printingOrder.phone1}
-                </p>
+                <div className="space-y-1">
+                  <p className="text-xs font-bold leading-snug">
+                    Sahan Dilshan - CeyRaa Clothing
+                  </p>
+                  <p className="text-xs leading-snug text-gray-800">
+                    No 156 4/1, Galle Road,
+                    <br />
+                    Mount Lavinia
+                  </p>
+                </div>
+                <div className="pt-1 space-y-0.5 text-xs font-semibold">
+                  <p>076030 6699</p>
+                  <p>078386 7799</p>
+                </div>
               </div>
-              <div>
-                <p className="text-[9px] uppercase tracking-wide font-bold text-gray-500">
-                  Phone 2:
+
+              {/* Right Side: Recipient (Deliver To) Details */}
+              <div className="col-span-7 p-4 space-y-2">
+                <p className="text-[9px] uppercase tracking-wider font-bold text-gray-600">
+                  Deliver To
                 </p>
-                <p className="text-base font-black tracking-wide mt-0.5">
-                  {printingOrder.phone2 || "-"}
+                <h2 className="text-2xl font-black leading-tight tracking-tight">
+                  {printingOrder.customerName}
+                </h2>
+                <p className="text-sm font-medium leading-snug break-words whitespace-pre-wrap text-gray-900">
+                  {printingOrder.address}
                 </p>
+                <div className="pt-1 space-y-0.5">
+                  <p className="text-xl font-black tracking-wide leading-tight">
+                    {printingOrder.phone1}
+                  </p>
+                  {printingOrder.phone2 && (
+                    <p className="text-lg font-black tracking-wide leading-tight">
+                      {printingOrder.phone2}
+                    </p>
+                  )}
+                </div>
               </div>
             </div>
 
-            <div className="pt-1">
-              <p className="text-[9px] uppercase tracking-wide font-bold text-gray-500">
-                Item Details:
-              </p>
-              <div className="space-y-1.5 mt-1">
-                {(printingOrder.items || []).map((item, idx) => (
-                  <div
-                    key={idx}
-                    className="text-[9px] font-mono leading-tight border-b border-dashed border-gray-300 pb-1 last:border-0 last:pb-0"
-                  >
-                    <span className="font-bold">
-                      {item.designName} ({item.designCode})
-                    </span>
-                    <div>
-                      Color: {item.color} | Size: {item.size} | Qty:{" "}
-                      <span className="font-bold">{item.quantity}</span> | $
-                      {item.price.toFixed(2)}
-                    </div>
+            {/* Bottom Section: Order ID, Small Item Details & Total Amount */}
+            <div className="px-4 py-3 flex items-end justify-between gap-4">
+              {/* Left: Order ID & Small Item Details */}
+              <div className="space-y-1.5 min-w-0 flex-1">
+                <p className="text-[11px] font-bold font-mono">
+                  Order ID: {printingOrder.id}
+                </p>
+                <div className="space-y-0.5">
+                  {(printingOrder.items || []).map((item, idx) => (
+                    <p
+                      key={idx}
+                      className="text-[9px] font-mono leading-snug text-gray-800"
+                    >
+                      <span className="font-semibold">
+                        {item.designName} ({item.designCode})
+                      </span>{" "}
+                      - {item.color}, {item.size} x{item.quantity} (LKR{" "}
+                      {item.price.toFixed(2)})
+                    </p>
+                  ))}
+                </div>
+              </div>
+
+              {/* Right: Total Amount Breakdown */}
+              <div className="text-right shrink-0 space-y-0.5">
+                {(printingOrder.deliveryCost ?? 0) > 0 && (
+                  <div className="text-[9px] font-mono text-gray-700 space-y-0.5">
+                    <p>
+                      Items: LKR{" "}
+                      {(printingOrder.items || [])
+                        .reduce(
+                          (acc, item) => acc + item.quantity * item.price,
+                          0,
+                        )
+                        .toFixed(2)}
+                    </p>
+                    <p>
+                      Delivery: LKR {(printingOrder.deliveryCost ?? 0).toFixed(2)}
+                    </p>
                   </div>
-                ))}
+                )}
+                {printingOrder.isAlreadyPaid && (
+                  <p className="text-[9px] font-black uppercase tracking-wider border border-black inline-block px-1.5 py-0.5">
+                    ALREADY PAID
+                  </p>
+                )}
+                <p className="text-[9px] uppercase tracking-wider font-bold text-gray-600">
+                  Total Amount
+                </p>
+                <p className="text-2xl font-black font-mono tracking-tight leading-none">
+                  LKR{" "}
+                  {(printingOrder.isAlreadyPaid
+                    ? 0
+                    : printingOrder.totalAmount
+                  ).toFixed(2)}
+                </p>
               </div>
-            </div>
-
-            <div className="absolute bottom-4 right-4 text-right">
-              <p className="text-[9px] uppercase tracking-wide font-bold text-gray-500">
-                Total COD Amount:
-              </p>
-              <p className="text-2xl font-black font-mono tracking-tighter text-black mt-0.5">
-                ${printingOrder.totalAmount.toFixed(2)}
-              </p>
             </div>
           </div>
         </div>
@@ -1090,16 +1164,29 @@ function CustomerOrdersContent() {
 
                       {/* Price */}
                       <TableCell className="align-top py-4 text-right font-mono font-bold text-sm text-foreground">
-                        <div>
-                          <p className="text-base">
-                            ${order.totalAmount.toFixed(2)}
+                        <div className="space-y-0.5">
+                          <p className="text-base whitespace-nowrap">
+                            LKR {(order.isAlreadyPaid ? 0 : order.totalAmount).toFixed(2)}
                           </p>
-                          <p className="text-[10px] text-muted-foreground font-normal mt-0.5">
+                          <p className="text-[10px] text-muted-foreground font-normal">
                             {order.items?.length || 0}{" "}
                             {(order.items?.length || 0) === 1
                               ? "item"
                               : "items"}
                           </p>
+                          {(order.deliveryCost ?? 0) > 0 && (
+                            <p className="text-[10px] text-muted-foreground font-normal whitespace-nowrap">
+                              Delivery: LKR {(order.deliveryCost ?? 0).toFixed(2)}
+                            </p>
+                          )}
+                          {order.isAlreadyPaid && (
+                            <Badge
+                              variant="secondary"
+                              className="bg-emerald-500/10 text-emerald-500 hover:bg-emerald-500/15 border-emerald-500/20 text-[10px] font-bold px-1.5 py-0"
+                            >
+                              Already Paid
+                            </Badge>
+                          )}
                         </div>
                       </TableCell>
 
@@ -1371,7 +1458,7 @@ function CustomerOrdersContent() {
                     <div className="flex justify-between">
                       <span className="text-muted-foreground">Unit Price:</span>
                       <span className="font-bold font-mono text-foreground">
-                        ${unitPrice.toFixed(2)}
+                        LKR {unitPrice.toFixed(2)}
                       </span>
                     </div>
                   </div>
@@ -1402,7 +1489,7 @@ function CustomerOrdersContent() {
                   <div className="p-3.5 bg-primary/5 border border-primary/20 rounded-xl flex items-center justify-between text-sm">
                     <span className="font-bold text-foreground">Subtotal:</span>
                     <span className="text-lg font-black font-mono text-primary">
-                      ${(quantity * unitPrice).toFixed(2)}
+                      LKR {(quantity * unitPrice).toFixed(2)}
                     </span>
                   </div>
                 )}
@@ -1523,8 +1610,8 @@ function CustomerOrdersContent() {
                             <span className="font-mono font-bold text-foreground bg-background border px-1.5 py-0.5 rounded text-[10px]">
                               Qty: {item.quantity}
                             </span>
-                            <span className="font-mono font-bold text-foreground text-right w-14">
-                              ${(item.quantity * item.price).toFixed(2)}
+                            <span className="font-mono font-bold text-foreground text-right min-w-[5.5rem] whitespace-nowrap">
+                              LKR {(item.quantity * item.price).toFixed(2)}
                             </span>
                             <Button
                               variant="ghost"
@@ -1540,20 +1627,103 @@ function CustomerOrdersContent() {
                     </div>
                   )}
 
+                  {/* Delivery Cost & Payment Options */}
+                  <div className="p-3 bg-muted/20 border rounded-xl space-y-2.5">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex items-center space-x-2">
+                        <Checkbox
+                          id="form-include-delivery"
+                          checked={includeDeliveryCost}
+                          onCheckedChange={(checked) => {
+                            const isChecked = checked === true;
+                            setIncludeDeliveryCost(isChecked);
+                            if (isChecked && !deliveryCostInput.trim()) {
+                              setDeliveryCostInput(
+                                String(DEFAULT_DELIVERY_COST),
+                              );
+                            }
+                          }}
+                        />
+                        <Label
+                          htmlFor="form-include-delivery"
+                          className="text-xs font-semibold cursor-pointer"
+                        >
+                          Add Delivery Cost
+                        </Label>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-xs font-mono text-muted-foreground">
+                          LKR
+                        </span>
+                        <Input
+                          id="form-delivery-cost"
+                          type="number"
+                          min={0}
+                          step="any"
+                          value={deliveryCostInput}
+                          onChange={(e) => setDeliveryCostInput(e.target.value)}
+                          disabled={!includeDeliveryCost}
+                          className="h-7 w-24 text-right font-mono text-xs"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-3 pt-2 border-t border-dashed border-border/60">
+                      <div className="flex items-center space-x-2">
+                        <Checkbox
+                          id="form-already-paid"
+                          checked={isAlreadyPaid}
+                          onCheckedChange={(checked) =>
+                            setIsAlreadyPaid(checked === true)
+                          }
+                        />
+                        <Label
+                          htmlFor="form-already-paid"
+                          className="text-xs font-semibold cursor-pointer"
+                        >
+                          Already Paid
+                        </Label>
+                      </div>
+                      <span className="text-[11px] text-muted-foreground">
+                        {isAlreadyPaid
+                          ? "Total COD set to LKR 0.00"
+                          : "COD payable"}
+                      </span>
+                    </div>
+                  </div>
+
                   {orderItems.length > 0 && (
-                    <div className="p-3.5 bg-primary/10 border border-primary/20 rounded-xl flex items-center justify-between">
-                      <span className="font-bold text-foreground text-sm">
-                        Total Order COD:
-                      </span>
-                      <span className="text-xl font-black font-mono text-primary">
-                        $
-                        {orderItems
-                          .reduce(
-                            (acc, item) => acc + item.quantity * item.price,
-                            0,
-                          )
-                          .toFixed(2)}
-                      </span>
+                    <div className="p-3.5 bg-primary/10 border border-primary/20 rounded-xl space-y-2">
+                      <div className="space-y-1 text-xs">
+                        <div className="flex items-center justify-between text-muted-foreground">
+                          <span>Items Subtotal:</span>
+                          <span className="font-mono font-semibold text-foreground">
+                            LKR {itemsSubtotal.toFixed(2)}
+                          </span>
+                        </div>
+                        {includeDeliveryCost && (
+                          <div className="flex items-center justify-between text-muted-foreground">
+                            <span>Delivery Cost:</span>
+                            <span className="font-mono font-semibold text-foreground">
+                              +LKR {appliedDeliveryCost.toFixed(2)}
+                            </span>
+                          </div>
+                        )}
+                        {isAlreadyPaid && (
+                          <div className="flex items-center justify-between text-emerald-500 font-semibold">
+                            <span>Payment Status:</span>
+                            <span>Already Paid</span>
+                          </div>
+                        )}
+                      </div>
+                      <div className="pt-2 border-t border-primary/20 flex items-center justify-between">
+                        <span className="font-bold text-foreground text-sm">
+                          Total Order COD:
+                        </span>
+                        <span className="text-xl font-black font-mono text-primary">
+                          LKR {finalOrderTotal.toFixed(2)}
+                        </span>
+                      </div>
                     </div>
                   )}
                 </div>

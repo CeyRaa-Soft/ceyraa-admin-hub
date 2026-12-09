@@ -17,7 +17,9 @@ export type CustomerOrder = {
   phone1: string;
   phone2?: string;
   items: CustomerOrderItem[];
-  totalAmount: number; // sum of (item.quantity * item.price)
+  deliveryCost?: number; // optional delivery fee (0 when not included)
+  isAlreadyPaid?: boolean; // true when order is already paid (COD total = 0)
+  totalAmount: number; // 0 if isAlreadyPaid, otherwise sum of (item.quantity * item.price) + (deliveryCost || 0)
   status: "Pending" | "Sent" | "Returned" | "Failed";
   createdAt: string;
 };
