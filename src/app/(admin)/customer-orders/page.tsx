@@ -59,6 +59,11 @@ import {
   MapPin,
   User,
   Sparkles,
+  Pencil,
+  Upload,
+  Download,
+  Image as ImageIcon,
+  X,
 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { customerOrderService } from "@/services/customer-order.service";
@@ -107,9 +112,14 @@ function CustomerOrdersContent() {
   const [uniqueColors, setUniqueColors] = useState<string[]>([]);
   const [uniqueSizes, setUniqueSizes] = useState<string[]>([]);
 
-  // Create Modal State
+  // Create / Edit Modal State
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [editingOrder, setEditingOrder] = useState<CustomerOrder | null>(null);
   const [savingOrder, setSavingOrder] = useState(false);
+  const [uploadingTrackingImage, setUploadingTrackingImage] = useState(false);
+  const [downloadingOrderId, setDownloadingOrderId] = useState<string | null>(
+    null,
+  );
 
   // Form Fields
   const [customerName, setCustomerName] = useState("");
@@ -127,6 +137,8 @@ function CustomerOrdersContent() {
     String(DEFAULT_DELIVERY_COST),
   );
   const [isAlreadyPaid, setIsAlreadyPaid] = useState(false);
+  const [trackingImageUrl, setTrackingImageUrl] = useState("");
+  const [trackingImagePublicId, setTrackingImagePublicId] = useState("");
 
   // Active form selections computed synchronously during render
   const formDesigns = selectedCatId
@@ -158,6 +170,25 @@ function CustomerOrdersContent() {
   const availableStock = currentFormSizeObj
     ? currentFormSizeObj.quantity
     : null;
+  const originalOrderQtyForSelected =
+    editingOrder &&
+    editingOrder.status !== "Returned" &&
+    selectedDesignId &&
+    selectedColor &&
+    selectedSize
+      ? (editingOrder.items || [])
+          .filter(
+            (item) =>
+              item.designId === selectedDesignId &&
+              item.color.toLowerCase() === selectedColor.toLowerCase() &&
+              item.size.toLowerCase() === selectedSize.toLowerCase(),
+          )
+          .reduce((acc, item) => acc + item.quantity, 0)
+      : 0;
+  const effectiveAvailableStock =
+    availableStock !== null
+      ? availableStock + originalOrderQtyForSelected
+      : null;
   const unitPrice = currentFormSizeObj ? currentFormSizeObj.unitPrice : 0;
 
   const itemsSubtotal = orderItems.reduce(
@@ -166,9 +197,29 @@ function CustomerOrdersContent() {
   );
   const parsedDeliveryCost = Math.max(0, parseFloat(deliveryCostInput) || 0);
   const appliedDeliveryCost = includeDeliveryCost ? parsedDeliveryCost : 0;
-  const finalOrderTotal = isAlreadyPaid
-    ? 0
-    : itemsSubtotal + appliedDeliveryCost;
+  const orderTotalPrice = itemsSubtotal + appliedDeliveryCost;
+  const orderTotalPayable = isAlreadyPaid ? 0 : orderTotalPrice;
+
+  const getOrderTotalPrice = (order: CustomerOrder) => {
+    const itemsSum = (order.items || []).reduce(
+      (acc, item) => acc + item.quantity * item.price,
+      0,
+    );
+    const delivery =
+      order.deliveryCost && order.deliveryCost > 0 ? order.deliveryCost : 0;
+    if (order.isAlreadyPaid && order.totalAmount === 0) {
+      return itemsSum + delivery;
+    }
+    return typeof order.totalAmount === "number"
+      ? order.totalAmount
+      : itemsSum + delivery;
+  };
+
+  const getOrderTotalPayable = (order: CustomerOrder) => {
+    if (order.isAlreadyPaid) return 0;
+    if (typeof order.totalPayable === "number") return order.totalPayable;
+    return getOrderTotalPrice(order);
+  };
 
   // Printing state
   const [printingOrder, setPrintingOrder] = useState<CustomerOrder | null>(
@@ -400,6 +451,7 @@ function CustomerOrdersContent() {
 
   // Reset form helper
   const resetForm = () => {
+    setEditingOrder(null);
     setCustomerName("");
     setAddress("");
     setPhone1("");
@@ -413,11 +465,108 @@ function CustomerOrdersContent() {
     setIncludeDeliveryCost(false);
     setDeliveryCostInput(String(DEFAULT_DELIVERY_COST));
     setIsAlreadyPaid(false);
+    setTrackingImageUrl("");
+    setTrackingImagePublicId("");
   };
 
   const handleOpenCreateModal = () => {
     resetForm();
     setIsModalOpen(true);
+  };
+
+  const handleOpenEditModal = (order: CustomerOrder) => {
+    resetForm();
+    setEditingOrder(order);
+    setCustomerName(order.customerName || "");
+    setAddress(order.address || "");
+    setPhone1(order.phone1 || "");
+    setPhone2(order.phone2 || "");
+    setOrderItems([...(order.items || [])]);
+    const hasDelivery = (order.deliveryCost ?? 0) > 0;
+    setIncludeDeliveryCost(hasDelivery);
+    setDeliveryCostInput(
+      hasDelivery ? String(order.deliveryCost) : String(DEFAULT_DELIVERY_COST),
+    );
+    setIsAlreadyPaid(Boolean(order.isAlreadyPaid));
+    setTrackingImageUrl(order.trackingImageUrl || "");
+    setTrackingImagePublicId(order.trackingImagePublicId || "");
+    setIsModalOpen(true);
+  };
+
+  const handleTrackingImageUpload = async (
+    e: React.ChangeEvent<HTMLInputElement>,
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+
+    if (!file.type.startsWith("image/")) {
+      toast({
+        variant: "destructive",
+        title: "Invalid File",
+        description: "Please upload an image file (JPG, PNG, WebP).",
+      });
+      return;
+    }
+
+    try {
+      setUploadingTrackingImage(true);
+      const res = await customerOrderService.uploadTrackingImage(
+        file,
+        editingOrder?.id,
+      );
+      setTrackingImageUrl(res.url);
+      setTrackingImagePublicId(res.publicId);
+      toast({
+        title: "Sticker Uploaded",
+        description: "Tracking number sticker image uploaded successfully.",
+      });
+    } catch (err: any) {
+      console.error("Tracking image upload failed:", err);
+      toast({
+        variant: "destructive",
+        title: "Upload Failed",
+        description: err.message || "Failed to upload tracking sticker image.",
+      });
+    } finally {
+      setUploadingTrackingImage(false);
+    }
+  };
+
+  const getThumbnailUrl = (url: string) => {
+    if (url.includes("/upload/")) {
+      return url.replace("/upload/", "/upload/w_96,h_96,c_fill,q_auto:low/");
+    }
+    return url;
+  };
+
+  const handleDownloadTrackingImage = async (order: CustomerOrder) => {
+    if (!order.trackingImageUrl) return;
+    try {
+      setDownloadingOrderId(order.id);
+      const response = await fetch(order.trackingImageUrl);
+      if (!response.ok) throw new Error("Failed to fetch image");
+      const blob = await response.blob();
+      const ext = blob.type.split("/")[1]?.split(";")[0] || "webp";
+      const blobUrl = window.URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = blobUrl;
+      link.download = `tracking-${order.id}.${ext}`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(blobUrl);
+    } catch {
+      const attachmentUrl = order.trackingImageUrl.includes("/upload/")
+        ? order.trackingImageUrl.replace(
+            "/upload/",
+            `/upload/fl_attachment:tracking-${order.id}/`,
+          )
+        : order.trackingImageUrl;
+      window.open(attachmentUrl, "_blank", "noopener,noreferrer");
+    } finally {
+      setDownloadingOrderId(null);
+    }
   };
 
   // Add Item to current order list
@@ -437,11 +586,11 @@ function CustomerOrdersContent() {
       return;
     }
 
-    if (availableStock === null || quantity > availableStock) {
+    if (effectiveAvailableStock === null || quantity > effectiveAvailableStock) {
       toast({
         variant: "destructive",
         title: "Stock Validation Error",
-        description: `Order quantity (${quantity}) exceeds available stock (${availableStock || 0}).`,
+        description: `Order quantity (${quantity}) exceeds available stock (${effectiveAvailableStock || 0}).`,
       });
       return;
     }
@@ -468,11 +617,11 @@ function CustomerOrdersContent() {
 
     if (existingIdx > -1) {
       const newQty = orderItems[existingIdx].quantity + quantity;
-      if (newQty > availableStock) {
+      if (newQty > effectiveAvailableStock) {
         toast({
           variant: "destructive",
           title: "Stock Validation Error",
-          description: `Total quantity for this item in list (${newQty}) would exceed available stock (${availableStock}).`,
+          description: `Total quantity for this item in list (${newQty}) would exceed available stock (${effectiveAvailableStock}).`,
         });
         return;
       }
@@ -514,8 +663,8 @@ function CustomerOrdersContent() {
     setOrderItems(orderItems.filter((_, idx) => idx !== index));
   };
 
-  // Submit Order Creation
-  const handleCreateOrderSubmit = async () => {
+  // Submit Order Creation or Update
+  const handleSaveOrderSubmit = async () => {
     if (!customerName || !address || !phone1) {
       toast({
         variant: "destructive",
@@ -536,7 +685,7 @@ function CustomerOrdersContent() {
 
     try {
       setSavingOrder(true);
-      await customerOrderService.create({
+      const payload = {
         customerName: customerName.trim(),
         address: address.trim(),
         phone1: phone1.trim(),
@@ -544,25 +693,44 @@ function CustomerOrdersContent() {
         items: orderItems,
         deliveryCost: appliedDeliveryCost,
         isAlreadyPaid,
-      });
+        totalPayable: orderTotalPayable,
+        trackingImageUrl: trackingImageUrl || undefined,
+        trackingImagePublicId: trackingImagePublicId || undefined,
+      };
 
-      toast({
-        title: "Order Placed",
-        description: `Order for ${customerName} placed successfully. Inventory has been updated.`,
-      });
+      if (editingOrder) {
+        await customerOrderService.update(editingOrder.id, {
+          ...payload,
+          phone2: phone2.trim(),
+          trackingImageUrl: trackingImageUrl || "",
+          trackingImagePublicId: trackingImagePublicId || "",
+        });
+        toast({
+          title: "Order Updated",
+          description: `Order ${editingOrder.id} updated successfully.`,
+        });
+      } else {
+        await customerOrderService.create(payload);
+        toast({
+          title: "Order Placed",
+          description: `Order for ${customerName} placed successfully. Inventory has been updated.`,
+        });
+        setPage(1);
+      }
 
       setIsModalOpen(false);
       resetForm();
-      // Reload metadata (to reflect reduced inventory in dropdowns)
+      // Reload metadata (to reflect inventory adjustments in dropdowns)
       await loadMetadata();
       // Reload paginated orders table
-      setPage(1);
       await loadOrders();
     } catch (err: any) {
       console.error(err);
       toast({
         variant: "destructive",
-        title: "Failed to place order",
+        title: editingOrder
+          ? "Failed to update order"
+          : "Failed to place order",
         description: err.message || "Failed to save order.",
       });
     } finally {
@@ -851,38 +1019,28 @@ function CustomerOrdersContent() {
                 </div>
               </div>
 
-              {/* Right: Total Amount Breakdown */}
+              {/* Right: COD Payable Amount */}
               <div className="text-right shrink-0 space-y-0.5">
-                {(printingOrder.deliveryCost ?? 0) > 0 && (
-                  <div className="text-[9px] font-mono text-gray-700 space-y-0.5">
-                    <p>
-                      Items: LKR{" "}
-                      {(printingOrder.items || [])
-                        .reduce(
-                          (acc, item) => acc + item.quantity * item.price,
-                          0,
-                        )
-                        .toFixed(2)}
-                    </p>
-                    <p>
-                      Delivery: LKR {(printingOrder.deliveryCost ?? 0).toFixed(2)}
-                    </p>
-                  </div>
-                )}
-                {printingOrder.isAlreadyPaid && (
-                  <p className="text-[9px] font-black uppercase tracking-wider border border-black inline-block px-1.5 py-0.5">
-                    ALREADY PAID
-                  </p>
-                )}
-                <p className="text-[9px] uppercase tracking-wider font-bold text-gray-600">
-                  Total Amount
-                </p>
+                {!printingOrder.isAlreadyPaid &&
+                  getOrderTotalPayable(printingOrder) > 0 &&
+                  (printingOrder.deliveryCost ?? 0) > 0 && (
+                    <div className="text-[9px] font-mono text-gray-700 space-y-0.5">
+                      <p>
+                        Items: LKR{" "}
+                        {(printingOrder.items || [])
+                          .reduce(
+                            (acc, item) => acc + item.quantity * item.price,
+                            0,
+                          )
+                          .toFixed(2)}
+                      </p>
+                      <p>
+                        Delivery: LKR {(printingOrder.deliveryCost ?? 0).toFixed(2)}
+                      </p>
+                    </div>
+                  )}
                 <p className="text-2xl font-black font-mono tracking-tight leading-none">
-                  LKR{" "}
-                  {(printingOrder.isAlreadyPaid
-                    ? 0
-                    : printingOrder.totalAmount
-                  ).toFixed(2)}
+                  LKR {getOrderTotalPayable(printingOrder).toFixed(2)}
                 </p>
               </div>
             </div>
@@ -1075,6 +1233,12 @@ function CustomerOrdersContent() {
                     <TableHead className="py-3 text-right font-semibold text-foreground">
                       Total Price
                     </TableHead>
+                    <TableHead className="py-3 text-right font-semibold text-foreground">
+                      Total Payable
+                    </TableHead>
+                    <TableHead className="py-3 text-center font-semibold text-foreground w-[76px]">
+                      Tracking
+                    </TableHead>
                     <TableHead className="py-3 text-center font-semibold text-foreground w-[120px]">
                       Status
                     </TableHead>
@@ -1162,11 +1326,11 @@ function CustomerOrdersContent() {
                         </div>
                       </TableCell>
 
-                      {/* Price */}
+                      {/* Total Price */}
                       <TableCell className="align-top py-4 text-right font-mono font-bold text-sm text-foreground">
                         <div className="space-y-0.5">
                           <p className="text-base whitespace-nowrap">
-                            LKR {(order.isAlreadyPaid ? 0 : order.totalAmount).toFixed(2)}
+                            LKR {getOrderTotalPrice(order).toFixed(2)}
                           </p>
                           <p className="text-[10px] text-muted-foreground font-normal">
                             {order.items?.length || 0}{" "}
@@ -1179,7 +1343,23 @@ function CustomerOrdersContent() {
                               Delivery: LKR {(order.deliveryCost ?? 0).toFixed(2)}
                             </p>
                           )}
-                          {order.isAlreadyPaid && (
+                        </div>
+                      </TableCell>
+
+                      {/* Total Payable (COD) */}
+                      <TableCell className="align-top py-4 text-right font-mono font-bold text-sm text-foreground">
+                        <div className="space-y-1">
+                          <p
+                            className={`text-base whitespace-nowrap ${
+                              getOrderTotalPayable(order) === 0
+                                ? "text-emerald-500"
+                                : "text-primary"
+                            }`}
+                          >
+                            LKR {getOrderTotalPayable(order).toFixed(2)}
+                          </p>
+                          {(order.isAlreadyPaid ||
+                            getOrderTotalPayable(order) === 0) && (
                             <Badge
                               variant="secondary"
                               className="bg-emerald-500/10 text-emerald-500 hover:bg-emerald-500/15 border-emerald-500/20 text-[10px] font-bold px-1.5 py-0"
@@ -1188,6 +1368,34 @@ function CustomerOrdersContent() {
                             </Badge>
                           )}
                         </div>
+                      </TableCell>
+
+                      {/* Tracking Sticker Thumbnail (Click to Download) */}
+                      <TableCell className="align-top py-4 text-center">
+                        {order.trackingImageUrl ? (
+                          <button
+                            type="button"
+                            onClick={() => handleDownloadTrackingImage(order)}
+                            disabled={downloadingOrderId === order.id}
+                            title="Click to download tracking sticker"
+                            className="group relative inline-flex items-center justify-center h-9 w-9 rounded border border-border overflow-hidden bg-muted/30 hover:border-primary transition-colors cursor-pointer"
+                          >
+                            <img
+                              src={getThumbnailUrl(order.trackingImageUrl)}
+                              alt={`Tracking sticker ${order.id}`}
+                              className="h-full w-full object-cover"
+                            />
+                            <span className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                              {downloadingOrderId === order.id ? (
+                                <Loader2 className="h-3.5 w-3.5 text-white animate-spin" />
+                              ) : (
+                                <Download className="h-3.5 w-3.5 text-white" />
+                              )}
+                            </span>
+                          </button>
+                        ) : (
+                          <span className="text-xs text-muted-foreground">-</span>
+                        )}
                       </TableCell>
 
                       {/* Status */}
@@ -1250,15 +1458,25 @@ function CustomerOrdersContent() {
                             )}
                           </div>
 
-                          {/* Print details button */}
-                          <Button
-                            variant="secondary"
-                            size="sm"
-                            className="h-7 text-[11px] gap-1 shadow-xs bg-muted/60"
-                            onClick={() => handlePrint(order)}
-                          >
-                            <Printer className="h-3.5 w-3.5" /> Print Tag
-                          </Button>
+                          {/* Edit & Print buttons */}
+                          <div className="flex items-center gap-1.5 justify-end">
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              className="h-7 text-[11px] gap-1"
+                              onClick={() => handleOpenEditModal(order)}
+                            >
+                              <Pencil className="h-3 w-3" /> Edit
+                            </Button>
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              className="h-7 text-[11px] gap-1 shadow-xs bg-muted/60"
+                              onClick={() => handlePrint(order)}
+                            >
+                              <Printer className="h-3.5 w-3.5" /> Print Tag
+                            </Button>
+                          </div>
                         </div>
                       </TableCell>
                     </TableRow>
@@ -1314,17 +1532,28 @@ function CustomerOrdersContent() {
         </div>
       )}
 
-      {/* Create Order Modal */}
-      <Dialog open={isModalOpen} onOpenChange={setIsModalOpen}>
+      {/* Create / Edit Order Modal */}
+      <Dialog
+        open={isModalOpen}
+        onOpenChange={(open) => {
+          setIsModalOpen(open);
+          if (!open) resetForm();
+        }}
+      >
         <DialogContent
           className="sm:max-w-4xl"
           onPointerDownOutside={(e) => e.preventDefault()}
         >
           <DialogHeader>
-            <DialogTitle>New Customer Sales Order</DialogTitle>
+            <DialogTitle>
+              {editingOrder
+                ? `Edit Customer Sales Order (${editingOrder.id})`
+                : "New Customer Sales Order"}
+            </DialogTitle>
             <DialogDescription>
-              Add multiple designs from inventory and enter customer mailing
-              information to place a bulk or single sales order.
+              {editingOrder
+                ? "Update customer details, garments, billing options, or attach the courier tracking sticker image."
+                : "Add multiple designs from inventory and enter customer mailing information to place a bulk or single sales order."}
             </DialogDescription>
           </DialogHeader>
 
@@ -1473,7 +1702,7 @@ function CustomerOrdersContent() {
                     id="form-quantity"
                     type="number"
                     min={1}
-                    max={availableStock || undefined}
+                    max={effectiveAvailableStock || undefined}
                     value={quantity}
                     onChange={(e) =>
                       setQuantity(
@@ -1502,7 +1731,8 @@ function CustomerOrdersContent() {
                   onClick={handleAddItemToList}
                   disabled={
                     !selectedSize ||
-                    (availableStock !== null && quantity > availableStock)
+                    (effectiveAvailableStock !== null &&
+                      quantity > effectiveAvailableStock)
                   }
                 >
                   <Plus className="h-4 w-4" /> Add Item to Order
@@ -1570,6 +1800,105 @@ function CustomerOrdersContent() {
                         onChange={(e) => setPhone2(e.target.value)}
                       />
                     </div>
+                  </div>
+
+                  {/* Optional Tracking Number Sticker Image Upload */}
+                  <div className="space-y-1.5">
+                    <Label htmlFor="form-tracking-image" className="flex items-center gap-1.5">
+                      <ImageIcon className="h-3.5 w-3.5 text-muted-foreground" />
+                      <span>Tracking Sticker Image</span>
+                      <span className="text-[11px] font-normal text-muted-foreground">
+                        (Optional)
+                      </span>
+                    </Label>
+                    <input
+                      id="form-tracking-image"
+                      type="file"
+                      accept="image/*"
+                      onChange={handleTrackingImageUpload}
+                      disabled={uploadingTrackingImage}
+                      className="hidden"
+                    />
+                    {trackingImageUrl ? (
+                      <div className="flex items-center justify-between gap-3 p-2 border rounded-lg bg-muted/20">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <img
+                            src={getThumbnailUrl(trackingImageUrl)}
+                            alt="Tracking sticker preview"
+                            className="h-11 w-11 rounded border object-cover shrink-0"
+                          />
+                          <div className="min-w-0">
+                            <p className="text-xs font-semibold text-foreground truncate">
+                              Tracking sticker uploaded
+                            </p>
+                            <p className="text-[10px] text-muted-foreground">
+                              Stored in Cloudinary (optimized)
+                            </p>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            className="h-7 text-xs px-2"
+                            disabled={uploadingTrackingImage}
+                            asChild
+                          >
+                            <label
+                              htmlFor="form-tracking-image"
+                              className="cursor-pointer"
+                            >
+                              {uploadingTrackingImage ? (
+                                <Loader2 className="h-3 w-3 animate-spin" />
+                              ) : (
+                                "Replace"
+                              )}
+                            </label>
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            className="h-7 w-7 text-muted-foreground hover:text-destructive"
+                            disabled={uploadingTrackingImage}
+                            onClick={() => {
+                              setTrackingImageUrl("");
+                              setTrackingImagePublicId("");
+                            }}
+                            title="Remove tracking sticker"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </Button>
+                        </div>
+                      </div>
+                    ) : (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="w-full h-9 border-dashed gap-2 text-xs text-muted-foreground hover:text-foreground"
+                        disabled={uploadingTrackingImage}
+                        asChild
+                      >
+                        <label
+                          htmlFor="form-tracking-image"
+                          className="cursor-pointer"
+                        >
+                          {uploadingTrackingImage ? (
+                            <>
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />{" "}
+                              Uploading sticker...
+                            </>
+                          ) : (
+                            <>
+                              <Upload className="h-3.5 w-3.5" /> Upload Tracking
+                              Sticker Image
+                            </>
+                          )}
+                        </label>
+                      </Button>
+                    )}
                   </div>
                 </div>
 
@@ -1709,6 +2038,12 @@ function CustomerOrdersContent() {
                             </span>
                           </div>
                         )}
+                        <div className="flex items-center justify-between text-muted-foreground">
+                          <span>Total Price:</span>
+                          <span className="font-mono font-semibold text-foreground">
+                            LKR {orderTotalPrice.toFixed(2)}
+                          </span>
+                        </div>
                         {isAlreadyPaid && (
                           <div className="flex items-center justify-between text-emerald-500 font-semibold">
                             <span>Payment Status:</span>
@@ -1718,10 +2053,10 @@ function CustomerOrdersContent() {
                       </div>
                       <div className="pt-2 border-t border-primary/20 flex items-center justify-between">
                         <span className="font-bold text-foreground text-sm">
-                          Total Order COD:
+                          Total Payable (COD):
                         </span>
                         <span className="text-xl font-black font-mono text-primary">
-                          LKR {finalOrderTotal.toFixed(2)}
+                          LKR {orderTotalPayable.toFixed(2)}
                         </span>
                       </div>
                     </div>
@@ -1734,20 +2069,27 @@ function CustomerOrdersContent() {
           <DialogFooter className="mt-2 border-t pt-4">
             <Button
               variant="outline"
-              onClick={() => setIsModalOpen(false)}
-              disabled={savingOrder}
+              onClick={() => {
+                setIsModalOpen(false);
+                resetForm();
+              }}
+              disabled={savingOrder || uploadingTrackingImage}
             >
               Cancel
             </Button>
             <Button
-              onClick={handleCreateOrderSubmit}
-              disabled={savingOrder || orderItems.length === 0}
+              onClick={handleSaveOrderSubmit}
+              disabled={
+                savingOrder || uploadingTrackingImage || orderItems.length === 0
+              }
               className="font-bold"
             >
               {savingOrder ? (
                 <>
                   <Loader2 className="mr-2 h-4 w-4 animate-spin" /> Saving...
                 </>
+              ) : editingOrder ? (
+                "Save Changes"
               ) : (
                 "Create Sales Order"
               )}

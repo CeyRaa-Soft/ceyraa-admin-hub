@@ -33,11 +33,39 @@ export const customerOrderService = {
     );
   },
 
-  create: (payload: Omit<CustomerOrder, "id" | "createdAt" | "totalAmount" | "status">) =>
-    apiClient.post<CustomerOrder>("/api/customer-orders", payload),
+  create: (
+    payload: Omit<CustomerOrder, "id" | "createdAt" | "totalAmount" | "status">
+  ) => apiClient.post<CustomerOrder>("/api/customer-orders", payload),
+
+  update: (
+    id: string,
+    payload: Partial<Omit<CustomerOrder, "id" | "createdAt" | "totalAmount">>
+  ) => apiClient.put<CustomerOrder>(`/api/customer-orders/${id}`, payload),
 
   updateStatus: (id: string, status: CustomerOrder["status"]) =>
     apiClient.put<CustomerOrder>(`/api/customer-orders/${id}`, { status }),
+
+  uploadTrackingImage: async (
+    file: File,
+    orderId?: string
+  ): Promise<{ url: string; publicId: string }> => {
+    const formData = new FormData();
+    formData.append("file", file);
+
+    const queryParams = new URLSearchParams();
+    queryParams.append("folder", "tracking-stickers");
+    if (orderId) queryParams.append("orderId", orderId);
+
+    return apiClient.post<{ url: string; publicId: string }>(
+      `/api/upload?${queryParams.toString()}`,
+      formData,
+      {
+        headers: {
+          "Content-Type": "multipart/form-data",
+        },
+      }
+    );
+  },
 
   delete: (id: string) =>
     apiClient.delete<{ success: boolean }>(`/api/customer-orders/${id}`),
