@@ -7,8 +7,18 @@ import {
   SidebarMenuButton,
   SidebarGroup,
 } from "@/components/ui/sidebar";
-import { LayoutDashboard, Boxes, Truck, Users, ShoppingBag, Layers } from "lucide-react";
+import {
+  LayoutDashboard,
+  Boxes,
+  Truck,
+  Users,
+  ShoppingBag,
+  Layers,
+  Bot,
+  ExternalLink,
+} from "lucide-react";
 import Link from "next/link";
+import { buildBotSsoUrl } from "@/lib/auth";
 
 const links = [
   { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
@@ -23,13 +33,6 @@ export function SidebarNav() {
   const pathname = usePathname();
   const router = useRouter();
 
-  console.log("Current pathname:", pathname); // Debug log
-
-  const handleClick = (href: string) => {
-    console.log("Navigating to:", href); // Debug log
-    router.push(href);
-  };
-
   return (
     <SidebarGroup>
       <SidebarMenu>
@@ -38,12 +41,10 @@ export function SidebarNav() {
             pathname === link.href ||
             (link.href !== "/dashboard" && pathname.startsWith(link.href));
 
-          console.log(`Link ${link.href} active:`, isActive); // Debug log
-
           return (
             <SidebarMenuItem key={link.href}>
               <SidebarMenuButton asChild isActive={isActive}>
-                <Link href={link.href} onClick={() => handleClick(link.href)}>
+                <Link href={link.href} onClick={() => router.push(link.href)}>
                   <link.icon />
                   <span>{link.label}</span>
                 </Link>
@@ -51,6 +52,18 @@ export function SidebarNav() {
             </SidebarMenuItem>
           );
         })}
+
+        <SidebarMenuItem className="mt-3 pt-3 border-t">
+          <SidebarMenuButton
+            onClick={() => {
+              window.open(buildBotSsoUrl("/inbox"), "_blank", "noopener");
+            }}
+          >
+            <Bot />
+            <span className="flex-1">Cey-Bot Sales AI</span>
+            <ExternalLink className="h-3.5 w-3.5 opacity-60" />
+          </SidebarMenuButton>
+        </SidebarMenuItem>
       </SidebarMenu>
     </SidebarGroup>
   );
